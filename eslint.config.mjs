@@ -136,14 +136,14 @@ export default defineConfig([
       "client/src/app/specs/**",
       "client/types/**",
       "client/src/vite-env.d.ts",
-      "client/src/routeTree.gen.ts",
+      "client/src/**/*.gen.ts",
     ],
   },
   {
     files: ["client/src/**/*.ts", "client/src/**/*.tsx"],
     ignores: [
       "client/src/app/client/**",
-      "client/src/routeTree.gen.ts",
+      "client/src/**/*.gen.ts",
       "client/src/vite-env.d.ts",
     ],
     plugins: {
@@ -307,7 +307,7 @@ export default defineConfig([
     files: ["client/src/**/*.ts", "client/src/**/*.tsx"],
     ignores: [
       "client/src/app/client/**",
-      "client/src/routeTree.gen.ts",
+      "client/src/**/*.gen.ts",
       "client/src/vite-env.d.ts",
     ],
     plugins: { "@typescript-eslint": tseslint.plugin },
