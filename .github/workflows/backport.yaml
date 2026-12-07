@@ -6,8 +6,9 @@ name: Backport
 #
 # Setup required: the pulp-ui-bot GitHub App (BOT_APP_ID / BOT_APP_PRIVATE_KEY) with contents,
 # pull-requests and workflows write, so the backport PR runs CI.
+# A PR from a fork gets no secrets under pull_request: backport those by hand.
 on:
-  pull_request_target:
+  pull_request:
     types: [closed, labeled]
 
 permissions:
@@ -16,9 +17,10 @@ permissions:
 jobs:
   backport:
     runs-on: ubuntu-latest
-    # pull_request_target runs base-repo code only (this workflow and the action), never the PR's
+    # On a merged PR the workflow runs from the merge commit on the base branch, never the PR's head
     if: >-
       github.event.pull_request.merged &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
       (github.event.action == 'closed' || startsWith(github.event.label.name, 'backport '))
     steps:
       - name: Get bot token
