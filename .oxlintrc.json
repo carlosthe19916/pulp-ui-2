@@ -18,7 +18,7 @@
     "client/src/app/specs/**",
     "client/types/**",
     "client/src/vite-env.d.ts",
-    "client/src/routeTree.gen.ts",
+    "client/src/**/*.gen.ts",
     "e2e/**",
     "website/**"
   ],
