@@ -1,7 +1,8 @@
-/** Shell-like words: spaces separate, single or double quotes group. */
+/** Shell-like words: spaces separate, quotes group anywhere in a word (`--name="a b"`). */
 export const tokenize = (line: string): string[] =>
-  [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map(
-    (match) => match[1] ?? match[2] ?? match[3] ?? "",
+  [...line.matchAll(/(?:[^\s"']+|"[^"]*(?:"|$)|'[^']*(?:'|$))+/g)].map(
+    // An unclosed quote is the word still being typed.
+    ([word]) => word.replace(/"([^"]*)"?|'([^']*)'?/g, "$1$2"),
   );
 
 export interface IParsedArgs {
@@ -26,6 +27,9 @@ export const parseArgs = (tokens: string[]): IParsedArgs => {
       ];
       if (inline !== undefined) {
         flags[name] = inline;
+      } else if (tokens[index + 1]?.startsWith("--")) {
+        // A flag right after: this one has no value.
+        flags[name] = "";
       } else {
         flags[name] = tokens[index + 1] ?? "";
         index += 1;

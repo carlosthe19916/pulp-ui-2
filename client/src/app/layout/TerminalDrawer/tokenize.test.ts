@@ -14,6 +14,14 @@ describe("tokenize", () => {
       "c d",
     ]);
   });
+
+  it("strips quotes inside a word and keeps an unclosed one open", () => {
+    expect(tokenize(`--name="my repo" --x 'a`)).toEqual([
+      "--name=my repo",
+      "--x",
+      "a",
+    ]);
+  });
 });
 
 describe("parseArgs", () => {
@@ -24,6 +32,14 @@ describe("parseArgs", () => {
       words: ["rpm", "list"],
       flags: { name: "x", limit: "5" },
       help: true,
+    });
+  });
+
+  it("doesn't take the next flag as a value", () => {
+    expect(parseArgs(["list", "--state", "--limit", "5"])).toEqual({
+      words: ["list"],
+      flags: { state: "", limit: "5" },
+      help: false,
     });
   });
 });

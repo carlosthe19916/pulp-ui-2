@@ -70,13 +70,15 @@ export const useCommandContext = (): ICommandContext => {
       const tree = queryClient
         .query(apiSpecQueryOptions(component))
         .then(buildCommandTree);
+      // A failed download is retried on the next command, not cached.
+      tree.catch(() => treesRef.current.delete(component));
       treesRef.current.set(component, tree);
       return tree;
     },
-    get: async (path, params) => {
+    get: async (path, params, signal) => {
       const url = apiUrl({ path, domain: domainRef.current });
       if (!url) throw new Error(`"${path}" is not a Pulp API path.`);
-      return (await axiosInstance.get(url, { params })).data;
+      return (await axiosInstance.get(url, { params, signal })).data;
     },
   };
 };

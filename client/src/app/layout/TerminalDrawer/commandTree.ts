@@ -1,4 +1,5 @@
 import type { IApiSpec } from "@app/queries/apiSpec";
+import { toProxyHref } from "@app/queries/utils/pulpApi";
 
 /** A filter a list command takes, from the endpoint's query parameters. */
 export interface IFlag {
@@ -28,6 +29,7 @@ const SINGULAR: Record<string, string> = {
   acs: "acs",
   content: "content",
   contentguards: "content-guard",
+  status: "status",
 };
 
 /** The CLI word for an API path segment: `task-groups` → `task-group`, `hugging_face` → `hugging-face`. */
@@ -61,9 +63,14 @@ const add = (
 export const buildCommandTree = (spec: IApiSpec): CommandTree => {
   const tree: CommandTree = new Map();
   for (const [path, item] of Object.entries(spec.paths)) {
-    const prefix = V3_PREFIX.exec(path);
+    // The spec's paths start with the server's API_ROOT; match them in the proxy's form.
+    const proxyPath = toProxyHref(path);
+    const prefix = V3_PREFIX.exec(proxyPath);
     if (!prefix || !item.get) continue;
-    const segments = path.slice(prefix[0].length).split("/").filter(Boolean);
+    const segments = proxyPath
+      .slice(prefix[0].length)
+      .split("/")
+      .filter(Boolean);
     if (segments.some((segment) => segment.includes("{"))) continue;
     const flags = (item.get.parameters ?? [])
       .filter(

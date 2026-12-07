@@ -7,7 +7,11 @@ export interface ICommandContext {
   /** The commands of a plugin, or of core for any other word. */
   treeFor: (group: string) => Promise<CommandTree>;
   /** A GET of `path` relative to `api/v3/` (or a pulp_href), as the signed-in user. */
-  get: (path: string, params?: Record<string, string>) => Promise<unknown>;
+  get: (
+    path: string,
+    params?: Record<string, string>,
+    signal?: AbortSignal,
+  ) => Promise<unknown>;
 }
 
 const DEFAULT_LIMIT = "25";
@@ -15,7 +19,7 @@ const RED = "\x1b[31m";
 const DIM = "\x1b[2m";
 const RESET = "\x1b[0m";
 
-const READ_ONLY_VERBS = new Set([
+const WRITE_VERBS = new Set([
   "create",
   "update",
   "destroy",
@@ -64,6 +68,13 @@ const flagHelp = (endpoint: IEndpoint, extra: string[]) =>
     ),
   ].join("\n");
 
+/** The page's rows, with a hint when there are more. */
+const paged = (page: { count: number; results: unknown[] }) =>
+  json(page.results) +
+  (page.count > page.results.length
+    ? `\n${DIM}${page.results.length} of ${page.count}; use --limit and --offset for more.${RESET}`
+    : "");
+
 const listing = (title: string, items: string[]) =>
   `${title}\n${items.map((item) => `  ${item}`).join("\n")}`;
 
@@ -73,7 +84,7 @@ const topHelp = async (context: ICommandContext) => {
     "Usage: pulp [COMMAND] ... [--help]",
     "Read-only: it lists and shows, it doesn't change anything.",
     listing("Plugins:", context.plugins),
-    listing("Core:", [...core.keys(), "status"].sort()),
+    listing("Core:", [...new Set([...core.keys(), "status"])].sort()),
     listing("Other:", [
       "api get PATH [--FILTER VALUE...]   any GET of the API",
       "clear",
@@ -121,7 +132,7 @@ export const runCommand = async (
     const typeLine =
       typeChoices.length > 1 ? [`  --type [${typeChoices.join("|")}]`] : [];
 
-    if (verb && READ_ONLY_VERBS.has(verb)) {
+    if (verb && WRITE_VERBS.has(verb)) {
       return error(
         `"${verb}" changes Pulp; this terminal only reads. Use the UI for it.`,
       );
@@ -145,6 +156,10 @@ export const runCommand = async (
       ]);
     }
 
+    // An href names the object whatever its type.
+    if (verb === "show" && flags.href && !help) {
+      return json(await context.get(flags.href));
+    }
     const endpoint = pickType(types, group, flags.type);
     if (!endpoint) {
       return error(`Choose a type with --type: ${typeChoices.join(", ")}`);
@@ -155,7 +170,6 @@ export const runCommand = async (
       if (help || (!flags.href && !flags.name)) {
         return `Usage: ${prefix} show ${hasName ? "--name NAME | " : ""}--href HREF\n\nOptions:\n${typeLine.join("\n")}`;
       }
-      if (flags.href) return json(await context.get(flags.href));
       if (!hasName) return error("This command has no --name; use --href.");
       const page = (await context.get(endpoint.path, { name: flags.name })) as {
         results: unknown[];
@@ -183,15 +197,12 @@ export const runCommand = async (
     const unknown = Object.keys(filters).find((name) => !known.has(name));
     if (unknown)
       return error(`No such option: --${unknown}. See ${prefix} list --help.`);
-    const page = (await context.get(endpoint.path, {
-      limit: DEFAULT_LIMIT,
-      ...filters,
-    })) as { count: number; results: unknown[] };
-    const more =
-      page.count > page.results.length
-        ? `\n${DIM}${page.results.length} of ${page.count}; use --limit and --offset for more.${RESET}`
-        : "";
-    return json(page.results) + more;
+    return paged(
+      (await context.get(endpoint.path, {
+        limit: DEFAULT_LIMIT,
+        ...filters,
+      })) as { count: number; results: unknown[] },
+    );
   } catch (failure) {
     return error(describeFailure(failure));
   }
@@ -226,12 +237,12 @@ const repositoryVersions = async ({
   };
   const href = found.results[0]?.pulp_href;
   if (!href) return error(`No repository is named "${flags.repository}".`);
-  const page = (await context.get(`${href}versions/`, {
-    limit: flags.limit ?? DEFAULT_LIMIT,
-  })) as {
-    results: unknown[];
-  };
-  return json(page.results);
+  return paged(
+    (await context.get(`${href}versions/`, {
+      limit: flags.limit ?? DEFAULT_LIMIT,
+      ...(flags.offset ? { offset: flags.offset } : {}),
+    })) as { count: number; results: unknown[] },
+  );
 };
 
 /** Pulp's own message, like the CLI prints it. */
@@ -253,11 +264,13 @@ export const complete = async (
   context: ICommandContext,
 ): Promise<string[]> => {
   const tokens = tokenize(line);
-  if (tokens[0] === "pulp") tokens.shift();
   const typing = line.endsWith(" ") ? "" : (tokens.pop() ?? "");
-  const { words } = parseArgs(tokens);
-  const matches = (options: string[]) =>
-    options.filter((option) => option.startsWith(typing));
+  const afterPulp = tokens[0] === "pulp";
+  if (afterPulp) tokens.shift();
+  const { words, flags } = parseArgs(tokens);
+  const matches = (options: string[]) => [
+    ...new Set(options.filter((option) => option.startsWith(typing))),
+  ];
 
   if (words.length === 0) {
     const core = await context.treeFor("");
@@ -270,7 +283,7 @@ export const complete = async (
         "api",
         "help",
         "clear",
-      ].filter((word) => word !== "pulp" || !line.trim()),
+      ].filter((word) => word !== "pulp" || !afterPulp),
     );
   }
   const tree = await context.treeFor(words[0] as string);
@@ -280,6 +293,8 @@ export const complete = async (
   const level = words.length - (isCore ? 1 : 2);
   if (!isCore && words.length === 1)
     return matches([...entities.keys()].sort());
+  if (level === 1 && words[1] === "repository" && words[2] === "version")
+    return matches(["list"]);
   if (level === 0)
     return matches([
       "list",
@@ -288,17 +303,15 @@ export const complete = async (
     ]);
   if (typing.startsWith("--")) {
     const types = entities.get(isCore ? "" : (words[1] as string));
-    const endpoint = types && pickType(types, words[0] as string);
+    const endpoint = types && pickType(types, words[0] as string, flags.type);
     return matches([
-      ...new Set([
-        "--help",
-        "--type",
-        "--limit",
-        "--offset",
-        "--name",
-        "--href",
-        ...(endpoint?.flags.map((flag) => `--${flag.name}`) ?? []),
-      ]),
+      "--help",
+      "--type",
+      "--limit",
+      "--offset",
+      "--name",
+      "--href",
+      ...(endpoint?.flags.map((flag) => `--${flag.name}`) ?? []),
     ]);
   }
   return [];

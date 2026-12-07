@@ -67,6 +67,24 @@ describe("runCommand", () => {
     });
   });
 
+  it("pages repository versions like a list", async () => {
+    get
+      .mockResolvedValueOnce({ count: 1, results: [{ pulp_href: "/r/" }] })
+      .mockResolvedValueOnce({ count: 40, results: [{ number: 1 }] });
+    expect(
+      await run("pulp rpm repository version list --repository r --offset 25"),
+    ).toContain("1 of 40; use --limit and --offset for more.");
+    expect(get).toHaveBeenLastCalledWith("/r/versions/", {
+      limit: "25",
+      offset: "25",
+    });
+  });
+
+  it("shows by href without needing a type", async () => {
+    await run("pulp rpm content show --type bogus --href /pulp/x/");
+    expect(get).toHaveBeenCalledWith("/pulp/x/");
+  });
+
   it("shows one object by name", async () => {
     expect(await run("pulp rpm repository show --name seed-rpm")).toBe(
       JSON.stringify({ name: "seed-rpm" }, null, 2),
@@ -116,5 +134,19 @@ describe("complete", () => {
     expect(await complete("pulp rpm repository list --na", context)).toEqual([
       "--name",
     ]);
+  });
+
+  it("completes pulp itself and repository version list", async () => {
+    expect(await complete("pu", context)).toEqual(["pulp"]);
+    expect(await complete("pulp p", context)).toEqual([]);
+    expect(await complete("pulp rpm repository version l", context)).toEqual([
+      "list",
+    ]);
+  });
+
+  it("completes the flags of the typed --type", async () => {
+    expect(
+      await complete("pulp rpm content list --type advisory --i", context),
+    ).toEqual(["--id"]);
   });
 });

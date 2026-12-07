@@ -82,7 +82,9 @@ export const TerminalDrawer: React.FC<ITerminalDrawerProps> = ({
       className={styles.panel}
       isResizable
       onResize={(_event, size) => {
-        setIsMinimized(size <= 48);
+        // Dragged down to the header: minimized, keeping the last usable height to restore.
+        if (size <= 48) return setIsMinimized(true);
+        setIsMinimized(false);
         setHeight(size);
       }}
       defaultSize={isMinimized ? "0px" : `${height}px`}
@@ -139,7 +141,6 @@ export const TerminalDrawer: React.FC<ITerminalDrawerProps> = ({
             eventKey={terminal}
             title={<TabTitleText>Terminal {terminal}</TabTitleText>}
             closeButtonAriaLabel={`Close terminal ${terminal}`}
-            className={styles.tab}
           >
             {isOpen ? (
               <Suspense fallback={null}>

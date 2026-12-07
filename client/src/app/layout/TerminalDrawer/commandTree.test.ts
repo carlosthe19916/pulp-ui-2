@@ -50,6 +50,13 @@ describe("buildCommandTree", () => {
     expect(tree.get("task")?.get("")?.get("")?.path).toBe("tasks/");
   });
 
+  it("reads paths under the server's own API_ROOT", () => {
+    const rooted = buildCommandTree({
+      paths: { "/pulp/{pulp_domain}/api/v3/tasks/": list() },
+    });
+    expect(rooted.get("task")?.get("")?.get("")?.path).toBe("tasks/");
+  });
+
   it("leaves out writes and object paths", () => {
     expect(tree.has("prune")).toBe(false);
     expect([...tree.keys()].sort()).toEqual(["hugging-face", "rpm", "task"]);
@@ -62,6 +69,7 @@ describe("cliWord", () => {
     ["task-groups", "task-group"],
     ["hugging_face", "hugging-face"],
     ["content", "content"],
+    ["status", "status"],
   ])("%s → %s", (segment, word) => {
     expect(cliWord(segment)).toBe(word);
   });

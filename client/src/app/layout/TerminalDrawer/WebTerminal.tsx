@@ -7,7 +7,7 @@ import { Terminal } from "@xterm/xterm";
 
 import { useSelectedDomain } from "@app/hooks/useSelectedDomain";
 
-import { complete, runCommand } from "./commands";
+import { complete, type ICommandContext, runCommand } from "./commands";
 import { useCommandContext } from "./useCommandContext";
 import styles from "./WebTerminal.module.css";
 
@@ -48,7 +48,9 @@ export const WebTerminal: React.FC = () => {
     resize.observe(containerRef.current);
 
     let line = "";
-    let busy = false;
+    let disposed = false;
+    // The command or completion in flight; keys wait for it, except Ctrl+C, which cancels it.
+    let pending: AbortController | undefined;
     const history: string[] = [];
     let historyIndex = 0;
     const prompt = () => terminal.write(`\r\n${promptRef.current}`);
@@ -57,12 +59,41 @@ export const WebTerminal: React.FC = () => {
       line = next;
     };
 
+    /** Runs `task` as the pending one; undefined when it fails, is cancelled or outlives the terminal. */
+    const track = async <T,>(
+      task: (context: ICommandContext) => Promise<T>,
+    ): Promise<T | undefined> => {
+      const controller = new AbortController();
+      pending = controller;
+      const context = contextRef.current;
+      try {
+        const result = await task({
+          ...context,
+          get: (path, params) => context.get(path, params, controller.signal),
+        });
+        return disposed || controller.signal.aborted ? undefined : result;
+      } catch {
+        return undefined;
+      } finally {
+        if (pending === controller) pending = undefined;
+      }
+    };
+
     terminal.write(WELCOME);
     terminal.write(promptRef.current);
     terminal.focus();
 
-    const onData = terminal.onData(async (data) => {
-      if (busy) return;
+    const handle = async (data: string): Promise<void> => {
+      if (pending) {
+        if (data === "\x03") {
+          pending.abort();
+          pending = undefined;
+          line = "";
+          terminal.write("^C");
+          prompt();
+        }
+        return;
+      }
       if (data === "\r") {
         const command = line.trim();
         line = "";
@@ -74,11 +105,10 @@ export const WebTerminal: React.FC = () => {
           terminal.clear();
           return terminal.write(`\r\x1b[2K${promptRef.current}`);
         }
-        busy = true;
         terminal.write("\x1b[2m…\x1b[0m");
-        const output = await runCommand(command, contextRef.current);
+        const output = await track((context) => runCommand(command, context));
+        if (output === undefined) return;
         terminal.write(`\r\x1b[2K${output}`);
-        busy = false;
         return prompt();
       }
       if (data === "\x7f") {
@@ -89,7 +119,8 @@ export const WebTerminal: React.FC = () => {
         return;
       }
       if (data === "\t") {
-        const options = await complete(line, contextRef.current);
+        const options = await track((context) => complete(line, context));
+        if (!options) return;
         if (options.length === 1) {
           const typed = line.endsWith(" ")
             ? ""
@@ -128,9 +159,25 @@ export const WebTerminal: React.FC = () => {
         .join("");
       line += text;
       terminal.write(text);
+    };
+
+    const onData = terminal.onData(async (data) => {
+      // A pasted block: each line runs as if typed and entered.
+      if (data.length > 1 && /[\r\n]/.test(data)) {
+        const lines = data.split(/\r\n|\r|\n/);
+        for (const [index, pasted] of lines.entries()) {
+          if (index > 0) await handle("\r");
+          if (pasted) await handle(pasted);
+          if (disposed) return;
+        }
+        return;
+      }
+      await handle(data);
     });
 
     return () => {
+      disposed = true;
+      pending?.abort();
       onData.dispose();
       resize.disconnect();
       terminal.dispose();
