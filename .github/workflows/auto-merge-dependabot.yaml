@@ -6,29 +6,49 @@ name: Auto-merge dependabot PRs
 # pulp-ui-bot App token: a merge enabled with GITHUB_TOKEN would not trigger the push workflows
 # on main. Dependabot runs read secrets from the Dependabot store, so BOT_APP_PRIVATE_KEY must
 # be set there too.
+#
+# Triggered on `pull_request`, as GitHub documents for Dependabot automation (pull_request_target
+# is blocked by default on public repositories). GITHUB_TOKEN only reads the Dependabot metadata.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
     branches: [main, next]
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
+  pull-requests: read
 
 jobs:
   auto-merge-dependabot:
     runs-on: ubuntu-latest
-    # pull_request_target runs in the base-repo context with a write token (Dependabot's own
-    # pull_request token is read-only). Restrict to Dependabot PRs from this same repo.
+    # Only runs triggered by Dependabot itself, on a PR from this same repo: those are the runs
+    # that get the Dependabot secrets. Nothing from the PR head is checked out or executed.
     if: github.actor == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
     steps:
+      # pull_request runs this file in the PR's version: a Dependabot PR bumping an action used
+      # here would run the new release with the bot key and approve itself. Leave those PRs for
+      # manual review; this step runs no action, so it is not affected by the bump.
+      - name: Skip PRs that change this workflow
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          files=$(gh pr view "$PR_NUMBER" --repo "${{ github.repository }}" --json files --jq '.files[].path')
+          if grep -qx '.github/workflows/auto-merge-dependabot.yaml' <<<"$files"; then
+            echo "::notice::This PR changes auto-merge-dependabot.yaml; leaving it for manual review."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Fetch Dependabot metadata
+        if: steps.guard.outputs.skip != 'true'
         id: metadata
         uses: dependabot/fetch-metadata@v3
         with:
           github-token: ${{ github.token }}
 
       - name: Get bot token
+        if: steps.guard.outputs.skip != 'true'
         id: app-token
         uses: actions/create-github-app-token@v2.2.2
         with:
@@ -36,6 +56,7 @@ jobs:
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
 
       - name: Approve PR
+        if: steps.guard.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -44,6 +65,7 @@ jobs:
             --body "🤖 Auto-approved — Dependabot \`${{ steps.metadata.outputs.update-type }}\`."
 
       - name: Enable auto-merge
+        if: steps.guard.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
