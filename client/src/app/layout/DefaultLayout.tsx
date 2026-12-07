@@ -88,6 +88,8 @@ export const DefaultLayout: React.FC<IDefaultLayoutProps> = ({ children }) => {
       }
       skipToContent={PageSkipToContent}
       mainContainerId={pageId}
+      // The terminal drawer takes the page's full height to dock under it.
+      isContentFilled
     >
       <TerminalDrawer
         isOpen={isTerminalOpen}
